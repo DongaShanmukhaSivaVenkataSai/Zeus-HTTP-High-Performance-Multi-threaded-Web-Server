@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zeus HTTP Server - System Monitor</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="layout">
+        <!-- Notice if opened directly via file:// -->
+        <div class="banner" id="protocol-banner">
+            ⚠️ <strong>Notice:</strong> You opened this file directly from your disk (<code>file://</code>). 
+            To connect to the Zeus HTTP Server and view live metrics, open 
+            <a href="http://localhost:8080/">http://localhost:8080/</a> in your browser.
+        </div>
+
+        <header class="header">
+            <div class="header-left">
+                <h1>Zeus HTTP Server</h1>
+                <p class="subtitle">Multi-threaded Socket Server &bull; LRU Cache &bull; Manual Thread Pool</p>
+            </div>
+            <div class="header-right">
+                <span class="status-badge" id="server-badge">
+                    <span class="status-dot"></span>
+                    <span id="badge-text">Connecting...</span>
+                </span>
+            </div>
+        </header>
+
+        <!-- Main Toolbar -->
+        <section class="toolbar">
+            <div class="toolbar-left">
+                <button type="button" class="btn" id="btn-refresh">Refresh Now</button>
+                <button type="button" class="btn btn-secondary" id="btn-test">Simulate 1 Request</button>
+                <label class="toggle-label">
+                    <input type="checkbox" id="auto-refresh" checked>
+                    <span>Auto-refresh (2s)</span>
+                </label>
+            </div>
+            <div class="toolbar-right">
+                <span class="timestamp" id="last-updated">Last updated: --</span>
+            </div>
+        </section>
+
+        <!-- Concurrency Burst Load Generator -->
+        <section class="burst-panel">
+            <div class="burst-header">
+                <div class="burst-title">
+                    <strong>Concurrency / Burst Load Generator</strong>
+                    <span class="burst-note">Fires simultaneous requests in parallel to test queue backlog</span>
+                </div>
+                <span class="burst-status" id="burst-status-text">Ready to fire burst</span>
+            </div>
+            <div class="burst-controls">
+                <div class="pill-group" id="burst-pills">
+                    <button type="button" class="btn-pill active" data-burst="10">10 Reqs</button>
+                    <button type="button" class="btn-pill" data-burst="20">20 Reqs</button>
+                    <button type="button" class="btn-pill" data-burst="30">30 Reqs</button>
+                    <button type="button" class="btn-pill" data-burst="40">40 Reqs</button>
+                    <button type="button" class="btn-pill" data-burst="50">50 Reqs</button>
+                </div>
+                <label class="toggle-label" title="Simulates 50ms of work per request so worker threads stay busy and queued tasks become clearly visible">
+                    <input type="checkbox" id="burst-delay" checked>
+                    <span>Simulate 50ms Work</span>
+                </label>
+                <button type="button" class="btn btn-primary" id="btn-fire-burst">⚡ Send Burst</button>
+            </div>
+        </section>
+
+        <main class="grid">
+            <!-- Server Overview -->
+            <div class="card">
+                <div class="card-header">
+                    <h2>Server Overview</h2>
+                    <span class="card-tag">Socket IPC</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Server Status</span>
+                    <span class="metric-value" id="val-status">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Uptime</span>
+                    <span class="metric-value font-mono" id="val-uptime">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Total Requests</span>
+                    <span class="metric-value font-mono" id="val-requests">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Bind Address</span>
+                    <span class="metric-value font-mono" id="val-address">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Python Version</span>
+                    <span class="metric-value font-mono" id="val-python">--</span>
+                </div>
+            </div>
+
+            <!-- Thread Pool -->
+            <div class="card">
+                <div class="card-header">
+                    <h2>Thread Pool</h2>
+                    <span class="card-tag">Condition Var</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Total Workers</span>
+                    <span class="metric-value font-mono" id="val-threads-total">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Busy Workers</span>
+                    <span class="metric-value font-mono text-amber" id="val-threads-busy">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Idle Workers</span>
+                    <span class="metric-value font-mono text-green" id="val-threads-idle">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Queued Tasks</span>
+                    <span class="metric-value font-mono text-amber" id="val-threads-queue">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Peak Queue Seen</span>
+                    <span class="metric-value font-mono" id="val-threads-peak">
+                        <span id="peak-queue-num">--</span>
+                        <button type="button" class="btn-inline" id="btn-reset-peak" title="Reset peak counter">reset</button>
+                    </span>
+                </div>
+
+                <!-- Dynamic Worker Scaler -->
+                <div class="worker-control-block">
+                    <span class="metric-label">Worker Pool Control:</span>
+                    <div class="stepper">
+                        <button type="button" class="btn-step" id="btn-dec-5">-5</button>
+                        <button type="button" class="btn-step" id="btn-dec-1">-1</button>
+                        <input type="number" id="input-workers" min="1" max="100" value="20" class="input-workers font-mono">
+                        <button type="button" class="btn-step" id="btn-inc-1">+1</button>
+                        <button type="button" class="btn-step" id="btn-inc-5">+5</button>
+                        <button type="button" class="btn btn-sm" id="btn-apply-workers">Apply</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- LRU Cache -->
+            <div class="card">
+                <div class="card-header">
+                    <h2>LRU Memory Cache</h2>
+                    <span class="card-tag">Mutex Lock</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Capacity / Size</span>
+                    <span class="metric-value font-mono" id="val-cache-size">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Cache Hits</span>
+                    <span class="metric-value font-mono text-green" id="val-cache-hits">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Cache Misses</span>
+                    <span class="metric-value font-mono text-red" id="val-cache-misses">--</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Hit Ratio</span>
+                    <span class="metric-value font-mono" id="val-cache-ratio">--</span>
+                </div>
+                <div class="cached-list-block">
+                    <span class="metric-label">Cached Files:</span>
+                    <div class="cached-tags" id="val-cache-items">
+                        <span class="tag-empty">None</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Live JSON API Inspection -->
+        <section class="api-preview">
+            <details>
+                <summary>Inspect Raw Telemetry Payload (<code>/api/stats</code>)</summary>
+                <pre><code id="raw-json">// Fetching telemetry...</code></pre>
+            </details>
+        </section>
+
+        <footer class="footer">
+            <p>Zeus HTTP &bull; Custom Implementation without Third-party Frameworks &bull; HTTP/1.1</p>
+        </footer>
+    </div>
+
+    <script>
+        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:8080' : '';
+
+        // Show notice banner if opened via file://
+        if (window.location.protocol === 'file:') {
+            const banner = document.getElementById('protocol-banner');
+            if (banner) banner.style.display = 'block';
+        }
+
+        const statusBadge = document.getElementById('server-badge');
+        const badgeText = document.getElementById('badge-text');
+        const lastUpdated = document.getElementById('last-updated');
+        const autoRefreshCheckbox = document.getElementById('auto-refresh');
+        const btnRefresh = document.getElementById('btn-refresh');
+        const btnTest = document.getElementById('btn-test');
+        const rawJson = document.getElementById('raw-json');
+
+        // Burst controls
+        let selectedBurst = 10;
+        const burstPills = document.querySelectorAll('#burst-pills .btn-pill');
+        const burstDelayCheckbox = document.getElementById('burst-delay');
+        const btnFireBurst = document.getElementById('btn-fire-burst');
+        const burstStatusText = document.getElementById('burst-status-text');
+
+        // Worker controls
+        const inputWorkers = document.getElementById('input-workers');
+        const btnApplyWorkers = document.getElementById('btn-apply-workers');
+        const btnResetPeak = document.getElementById('btn-reset-peak');
+        const peakQueueNum = document.getElementById('peak-queue-num');
+
+        let intervalId = null;
+
+        // Pill selection
+        burstPills.forEach(pill => {
+            pill.addEventListener('click', () => {
+                burstPills.forEach(p => p.classList.remove('active'));
+                pill.classList.add('active');
+                selectedBurst = parseInt(pill.dataset.burst, 10);
+                burstStatusText.textContent = `Selected: ${selectedBurst} concurrent requests`;
+            });
+        });
+
+        async function fetchStats() {
+            try {
+                const res = await fetch(`${API_BASE}/api/stats`, { cache: 'no-store' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                renderStats(data);
+                statusBadge.className = 'status-badge status-online';
+                badgeText.textContent = 'Online';
+            } catch (err) {
+                statusBadge.className = 'status-badge status-offline';
+                badgeText.textContent = 'Disconnected';
+                document.getElementById('val-status').textContent = 'Error';
+            }
+        }
+
+        function renderStats(data) {
+            // Server
+            document.getElementById('val-status').textContent = data.server.status.toUpperCase();
+            document.getElementById('val-uptime').textContent = data.server.uptime;
+            document.getElementById('val-requests').textContent = data.server.total_requests.toLocaleString();
+            document.getElementById('val-address').textContent = `${data.server.host}:${data.server.port}`;
+            document.getElementById('val-python').textContent = `Python ${data.server.python_version}`;
+
+            // Thread Pool
+            document.getElementById('val-threads-total').textContent = data.thread_pool.total_threads;
+            document.getElementById('val-threads-busy').textContent = data.thread_pool.busy_threads;
+            document.getElementById('val-threads-idle').textContent = data.thread_pool.idle_threads;
+            document.getElementById('val-threads-queue').textContent = data.thread_pool.queued_tasks;
+            if (peakQueueNum) {
+                peakQueueNum.textContent = data.thread_pool.peak_queued_tasks ?? 0;
+            }
+
+            // Sync input if user hasn't focused it
+            if (document.activeElement !== inputWorkers) {
+                inputWorkers.value = data.thread_pool.total_threads;
+            }
+
+            // LRU Cache
+            document.getElementById('val-cache-size').textContent = `${data.lru_cache.size} / ${data.lru_cache.capacity}`;
+            document.getElementById('val-cache-hits').textContent = data.lru_cache.hits.toLocaleString();
+            document.getElementById('val-cache-misses').textContent = data.lru_cache.misses.toLocaleString();
+            document.getElementById('val-cache-ratio').textContent = `${data.lru_cache.hit_ratio}%`;
+
+            // Cached items list
+            const tagsContainer = document.getElementById('val-cache-items');
+            if (data.lru_cache.cached_items && data.lru_cache.cached_items.length > 0) {
+                tagsContainer.innerHTML = data.lru_cache.cached_items
+                    .map(item => `<span class="tag font-mono">${item}</span>`)
+                    .join(' ');
+            } else {
+                tagsContainer.innerHTML = '<span class="tag-empty">Empty</span>';
+            }
+
+            // Raw JSON
+            rawJson.textContent = JSON.stringify(data, null, 2);
+            lastUpdated.textContent = 'Last updated: ' + new Date().toLocaleTimeString();
+        }
+
+        // Single Request Simulation
+        async function triggerTestRequest() {
+            btnTest.disabled = true;
+            btnTest.textContent = 'Requesting...';
+            try {
+                await fetch(`${API_BASE}/styles.css?t=` + Date.now(), { cache: 'no-store' });
+                await fetchStats();
+            } catch (err) {
+                console.error(err);
+            } finally {
+                btnTest.disabled = false;
+                btnTest.textContent = 'Simulate 1 Request';
+            }
+        }
+
+        // Simultaneous Burst Load Generator
+        async function triggerBurst() {
+            const count = selectedBurst;
+            const useDelay = burstDelayCheckbox.checked;
+            const delayParam = useDelay ? '&delay=50' : '';
+            
+            btnFireBurst.disabled = true;
+            btnFireBurst.textContent = 'Firing...';
+            burstStatusText.textContent = `Dispatching ${count} simultaneous requests...`;
+
+            const startTime = performance.now();
+            let successCount = 0;
+            let errorCount = 0;
+
+            try {
+                const requests = Array.from({ length: count }, (_, i) => {
+                    const url = `${API_BASE}/styles.css?burst=${Date.now()}_${i}${delayParam}`;
+                    return fetch(url, { cache: 'no-store' })
+                        .then(res => {
+                            if (res.ok) successCount++;
+                            else errorCount++;
+                        })
+                        .catch(() => errorCount++);
+                });
+
+                await Promise.all(requests);
+            } finally {
+                const elapsed = Math.round(performance.now() - startTime);
+                btnFireBurst.disabled = false;
+                btnFireBurst.textContent = '⚡ Send Burst';
+                burstStatusText.textContent = `Completed ${count} requests in ${elapsed}ms (${successCount} OK, ${errorCount} err)`;
+                await fetchStats();
+            }
+        }
+
+        // Worker Pool Adjustment
+        async function changeWorkerCount(target) {
+            const count = Math.max(1, Math.min(100, parseInt(target, 10)));
+            inputWorkers.value = count;
+            btnApplyWorkers.disabled = true;
+            btnApplyWorkers.textContent = 'Applying...';
+
+            try {
+                const res = await fetch(`${API_BASE}/api/workers?count=${count}`, { method: 'POST' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                await fetchStats();
+            } catch (err) {
+                alert('Failed to update worker count: ' + err.message);
+            } finally {
+                btnApplyWorkers.disabled = false;
+                btnApplyWorkers.textContent = 'Apply';
+            }
+        }
+
+        btnRefresh.addEventListener('click', fetchStats);
+        btnTest.addEventListener('click', triggerTestRequest);
+        btnFireBurst.addEventListener('click', triggerBurst);
+
+        // Stepper listeners
+        document.getElementById('btn-dec-5').addEventListener('click', () => changeWorkerCount(parseInt(inputWorkers.value, 10) - 5));
+        document.getElementById('btn-dec-1').addEventListener('click', () => changeWorkerCount(parseInt(inputWorkers.value, 10) - 1));
+        document.getElementById('btn-inc-1').addEventListener('click', () => changeWorkerCount(parseInt(inputWorkers.value, 10) + 1));
+        document.getElementById('btn-inc-5').addEventListener('click', () => changeWorkerCount(parseInt(inputWorkers.value, 10) + 5));
+        btnApplyWorkers.addEventListener('click', () => changeWorkerCount(inputWorkers.value));
+        inputWorkers.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') changeWorkerCount(inputWorkers.value);
+        });
+
+        // Reset peak queue
+        btnResetPeak.addEventListener('click', async () => {
+            try {
+                await fetch(`${API_BASE}/api/reset-peak`, { method: 'POST' });
+                await fetchStats();
+            } catch (err) {
+                console.error(err);
+            }
+        });
+
+        function updatePolling() {
+            if (autoRefreshCheckbox.checked) {
+                if (!intervalId) {
+                    intervalId = setInterval(fetchStats, 2000);
+                }
+            } else {
+                if (intervalId) {
+                    clearInterval(intervalId);
+                    intervalId = null;
+                }
+            }
+        }
+
+        autoRefreshCheckbox.addEventListener('change', updatePolling);
+
+        // Initial fetch
+        fetchStats();
+        updatePolling();
+    </script>
+</body>
+</html>
